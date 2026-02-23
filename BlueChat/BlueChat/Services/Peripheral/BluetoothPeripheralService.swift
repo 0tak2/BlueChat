@@ -22,10 +22,9 @@ final class BluetoothPeripheralService: NSObject {
 
   let receivedMessageStream: AsyncStream<String>
   private let receviedMessageContinuation: AsyncStream<String>.Continuation
-
-  var peripheralState: CBManagerState {
-    peripheralManager.state
-  }
+  
+  let stateStream: AsyncStream<BluetoothState>
+  private let stateContinuation: AsyncStream<BluetoothState>.Continuation
 
   init(
     peripheralManager: CBPeripheralManager = CBPeripheralManager(
@@ -40,7 +39,12 @@ final class BluetoothPeripheralService: NSObject {
       AsyncStream.makeStream(of: String.self)
     self.receivedMessageStream = receivedMessageStream
     self.receviedMessageContinuation = receviedMessageContinuation
-
+    
+    let (stateStream, stateContinuation) =
+      AsyncStream.makeStream(of: BluetoothState.self)
+    self.stateStream = stateStream
+    self.stateContinuation = stateContinuation
+    
     super.init()
     
     peripheralManager.delegate = self
@@ -209,14 +213,15 @@ extension BluetoothPeripheralService: CBPeripheralManagerDelegate {
     case .poweredOn:
       // ... so start working with the peripheral
       logger.info("CBManager is powered on")
+      stateContinuation.yield(.initialized)
       setupPeripheral()
     case .poweredOff:
       logger.info("CBManager is not powered on")
-      // In a real app, you'd deal with all the states accordingly
+      stateContinuation.yield(.disconnected)
       return
     case .resetting:
       logger.info("CBManager is resetting")
-      // In a real app, you'd deal with all the states accordingly
+      stateContinuation.yield(.initialized)
       return
     case .unauthorized:
       switch CBPeripheralManager.authorization {
@@ -227,18 +232,19 @@ extension BluetoothPeripheralService: CBPeripheralManagerDelegate {
       default:
         logger.info("Unexpected authorization")
       }
+      stateContinuation.yield(.unauthorized)
       return
     case .unknown:
       logger.info("CBManager state is unknown")
-      // In a real app, you'd deal with all the states accordingly
+      stateContinuation.yield(.unauthorized)
       return
     case .unsupported:
       logger.info("Bluetooth is not supported on this device")
-      // In a real app, you'd deal with all the states accordingly
+      stateContinuation.yield(.unauthorized)
       return
     @unknown default:
       logger.info("A previously unknown peripheral manager state occurred")
-      // In a real app, you'd deal with yet unknown cases that might occur in the future
+      stateContinuation.yield(.unauthorized)
       return
     }
   }
@@ -249,9 +255,10 @@ extension BluetoothPeripheralService: CBPeripheralManagerDelegate {
     didSubscribeTo characteristic: CBCharacteristic
   ) {
     logger.info("Central subscribed to characteristic")
+    stateContinuation.yield(.connected(counterpart: central.identifier))
 
     // Get the data
-    dataToSend = "안녕".data(using: .utf8) ?? Data()
+    dataToSend = "[연결되었습니다]".data(using: .utf8) ?? Data()
 
     // Reset the index
     sendDataIndex = 0
@@ -270,6 +277,7 @@ extension BluetoothPeripheralService: CBPeripheralManagerDelegate {
   ) {
     logger.info("Central unsubscribed from characteristic")
     connectedCentral = nil
+    stateContinuation.yield(.disconnected)
   }
 
   func peripheralManagerIsReady(

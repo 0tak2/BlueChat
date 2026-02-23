@@ -19,17 +19,7 @@ final class PeripheralViewModel {
     peripheralService.connectedCentral?.identifier
   }
   
-  var stateTitle: String {
-    if peripheralService.peripheralState == .poweredOn {
-      if peripheralService.transferCharacteristic == nil {
-        return "탐색 중"
-      } else {
-        return "연결됨 (ID: \(centralId?.uuidString ?? "Unknown"))"
-      }
-    } else {
-      return "Bluetooth를 사용할 수 없음"
-    }
-  }
+  var stateTitle: String?
   
   var errorTitle: String?
   
@@ -48,9 +38,20 @@ extension PeripheralViewModel {
   }
   
   private func iterateStream() async {
-    for await messageString in peripheralService.receivedMessageStream {
-      print("pe")
-      messages.append(Message(content: messageString, createdAt: Date()))
+
+    await withTaskGroup(of: Void.self) { group in
+      group.addTask { @MainActor [weak self] in
+        guard let self else { return }
+        for await messageString in self.peripheralService.receivedMessageStream {
+          self.messages.append(Message(content: messageString, createdAt: Date()))
+        }
+      }
+      group.addTask { @MainActor [weak self] in
+        guard let self else { return }
+        for await bluetoothState in self.peripheralService.stateStream {
+          self.stateTitle = bluetoothState.displayName
+        }
+      }
     }
   }
   

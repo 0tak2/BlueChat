@@ -12,7 +12,7 @@ struct PeripheralView: View {
   
   var body: some View {
     VStack {
-      Text(viewModel.stateTitle)
+      Text(viewModel.stateTitle ?? "")
       
       ScrollView {
         ForEach (viewModel.messages, id: \.self) { message in

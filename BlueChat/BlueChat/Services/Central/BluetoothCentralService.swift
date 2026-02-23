@@ -15,13 +15,12 @@ final class BluetoothCentralService: NSObject {
 
   let receivedMessageStream: AsyncStream<String>
   private let receviedMessageContinuation: AsyncStream<String>.Continuation
+  
+  let stateStream: AsyncStream<BluetoothState>
+  private let stateContinuation: AsyncStream<BluetoothState>.Continuation
 
   let errorStream: AsyncStream<Error>
   private let errorContinuation: AsyncStream<Error>.Continuation
-
-  var centralState: CBManagerState {
-    centralManager.state
-  }
 
   init(
     centralManager: CBCentralManager = CBCentralManager(
@@ -42,6 +41,11 @@ final class BluetoothCentralService: NSObject {
     )
     self.errorStream = errorStream
     self.errorContinuation = errorContinuation
+    
+    let (stateStream, stateContinuation) =
+      AsyncStream.makeStream(of: BluetoothState.self)
+    self.stateStream = stateStream
+    self.stateContinuation = stateContinuation
 
     super.init()
 
@@ -166,16 +170,18 @@ extension BluetoothCentralService: CBCentralManagerDelegate {
     case .poweredOn:
       // ... so start working with the peripheral
       logger.info("CBManager is powered on")
+      stateContinuation.yield(.initialized)
       retrievePeripheral()
     case .poweredOff:
       logger.info("CBManager is not powered on")
-      // In a real app, you'd deal with all the states accordingly
+      stateContinuation.yield(.disconnected)
       return
     case .resetting:
       logger.info("CBManager is resetting")
-      // In a real app, you'd deal with all the states accordingly
+      stateContinuation.yield(.initialized)
       return
     case .unauthorized:
+      stateContinuation.yield(.unauthorized)
       switch CBCentralManager.authorization {
       case .denied:
         logger.info("Not authorized to use Bluetooth")
@@ -187,15 +193,15 @@ extension BluetoothCentralService: CBCentralManagerDelegate {
       return
     case .unknown:
       logger.info("CBManager state is unknown")
-      // In a real app, you'd deal with all the states accordingly
+      stateContinuation.yield(.unauthorized)
       return
     case .unsupported:
       logger.info("Bluetooth is not supported on this device")
-      // In a real app, you'd deal with all the states accordingly
+      stateContinuation.yield(.unauthorized)
       return
     @unknown default:
       logger.info("A previously unknown central manager state occurred")
-      // In a real app, you'd deal with yet unknown cases that might occur in the future
+      stateContinuation.yield(.unauthorized)
       return
     }
   }
@@ -230,6 +236,7 @@ extension BluetoothCentralService: CBCentralManagerDelegate {
 
       // And finally, connect to the peripheral.
       logger.info("Connecting to perhiperal \(peripheral)")
+      stateContinuation.yield(.conecting(counterpart: peripheral.identifier))
       centralManager.connect(peripheral, options: nil)
     }
   }
@@ -242,6 +249,7 @@ extension BluetoothCentralService: CBCentralManagerDelegate {
     logger.error(
       "Failed to connect to \(peripheral). \(String(describing: error))"
     )
+    stateContinuation.yield(.disconnected)
     cleanup(for: peripheral.identifier)
   }
 
@@ -258,6 +266,7 @@ extension BluetoothCentralService: CBCentralManagerDelegate {
       peripheral.delegate = entity
       peripheral.discoverServices([BluetoothConstants.serviceUUID])
     }
+    stateContinuation.yield(.connected(counterpart: peripheral.identifier))
   }
 
   func centralManager(
@@ -267,5 +276,6 @@ extension BluetoothCentralService: CBCentralManagerDelegate {
   ) {
     logger.info("Perhiperal Disconnected")
     peripherals.removeValue(forKey: peripheral.identifier)
+    stateContinuation.yield(.disconnected)
   }
 }
